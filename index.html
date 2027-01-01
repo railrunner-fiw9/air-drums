@@ -534,27 +534,33 @@ function checkProbe(handId, pr, now){
   // A hand that vanished and came back somewhere else is not a strike: a real
   // hand cannot cross the screen faster than this.
   const teleport = dt > 0.25 || speed > Math.min(W,H)*10;
+  const fast = speed >= minHitSpeed();
   for(const d of drums){
     const R = d.r*0.95;
     const inside = Math.hypot(pr.x-d.x, pr.y-d.y) <= R;
-    const crossed = segCircle(pr.px, pr.py, pr.x, pr.y, d.x, d.y, R);
+    const wasInside = Math.hypot(pr.px-d.x, pr.py-d.y) <= R;
     if(pr.fresh || teleport){
       d.armed.set(handId, !inside);
       continue;
     }
-    if(!inside && !crossed){
-      d.armed.set(handId, true);
+    const ready = d.armed.get(handId) && fast && (now - d.lastHit >= 90) && !d.hitFrame.has(handId);
+    if(inside){
+      if(!ready) continue;
+      // the hand struck into the drum
+      d.armed.set(handId, false);
+      d.lastHit = now;
+      d.hitFrame.add(handId);
+      registerHit(d, speed, pr.x, pr.y, now);
       continue;
     }
-    if(!d.armed.get(handId)) continue;
-    if(d.hitFrame.has(handId)) continue;
-    if(speed < minHitSpeed()) continue;
-    if(now - d.lastHit < 90) continue;
-    // a real hit: the hand struck into the drum at speed
-    d.armed.set(handId, false);
-    d.lastHit = now;
-    d.hitFrame.add(handId);
-    registerHit(d, speed, pr.x, pr.y, now);
+    // the hand ended outside the drum: a very fast sweep straight through it
+    // still counts, and either way the drum is armed again for the next strike
+    if(ready && !wasInside && segCircle(pr.px, pr.py, pr.x, pr.y, d.x, d.y, R)){
+      d.hitFrame.add(handId);
+      d.lastHit = now;
+      registerHit(d, speed, d.x, d.y, now);
+    }
+    d.armed.set(handId, true);
   }
 }
 
