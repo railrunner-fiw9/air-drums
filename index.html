@@ -59,6 +59,9 @@
   <div class="pill"><b id="hitCount">0</b><span>מכות</span></div>
   <div class="pill" id="comboPill"><b id="comboVal">0</b><span>קומבו</span></div>
   <div class="spacer"></div>
+  <button id="recBtn" title="הקלטת לופ">●</button>
+  <button id="loopBtn" title="נגן לופ">▶</button>
+  <button id="clearBtn" title="מחיקת לופ">✕</button>
   <button id="clickBtn" title="קליק">🥁</button>
   <button id="muteBtn" title="שמע">🔊</button>
   <button id="stopBtn" title="סיום">⏹</button>
@@ -345,10 +348,63 @@ function renderHit(c, dest, rev, sound, vel, t0){
     }
   }
 }
-function playDrum(sound, vel){
+function playDrum(sound, vel, when){
   if(!actx) return false;
-  renderHit(actx, drumBus, revSend, sound, vel, actx.currentTime + 0.001);
+  renderHit(actx, drumBus, revSend, sound, vel, when != null ? when : actx.currentTime + 0.001);
   return true;
+}
+
+/* ---------------------------------------------------------------
+   loop recorder: record your own beat and drum over it
+   --------------------------------------------------------------- */
+const looper = { rec:false, playing:false, events:[], startT:0, length:0, playStart:0, count:0, timer:null };
+
+function startRec(){
+  if(!actx) return;
+  stopLoop();
+  looper.rec = true; looper.events = []; looper.startT = actx.currentTime; looper.length = 0;
+  $('recBtn').classList.add('on');
+  showHint('מקליט לופ… תופף ואז עצור', 1600);
+}
+function stopRec(){
+  if(!actx || !looper.rec) return;
+  looper.rec = false;
+  $('recBtn').classList.remove('on');
+  const raw = Math.max(0.5, actx.currentTime - looper.startT);
+  const bar = (60 / metro.bpm) * 4;
+  looper.length = Math.max(bar, Math.ceil(raw / bar) * bar);
+  if(looper.events.length){ startLoop(); showHint('לופ: ' + looper.events.length + ' מכות · ' + looper.length.toFixed(1) + ' שנ׳ · מנגן ברקע', 2200); }
+  else showHint('לא הוקלטו מכות', 1200);
+}
+function startLoop(){
+  if(!actx || !looper.events.length) return;
+  looper.playing = true; looper.count = 0; looper.playStart = actx.currentTime + 0.08;
+  $('loopBtn').classList.add('on');
+  if(!looper.timer) looper.timer = setInterval(loopTick, 25);
+}
+function stopLoop(){
+  looper.playing = false;
+  $('loopBtn').classList.remove('on');
+  if(looper.timer){ clearInterval(looper.timer); looper.timer = null; }
+}
+function loopTick(){
+  if(!looper.playing || !actx) return;
+  const now = actx.currentTime;
+  let guard = 0;
+  while(looper.playStart + looper.count * looper.length <= now + 0.18 && guard++ < 8){
+    const base = looper.playStart + looper.count * looper.length;
+    for(const ev of looper.events){
+      const at = base + ev.dt;
+      if(at >= now - 0.05) renderHit(actx, drumBus, revSend, ev.sound, ev.vel, Math.max(at, now));
+    }
+    looper.count++;
+  }
+}
+function clearLoop(){
+  stopLoop();
+  looper.events = []; looper.length = 0; looper.count = 0;
+  if(looper.rec){ looper.rec = false; $('recBtn').classList.remove('on'); }
+  showHint('הלופ נמחק', 1200);
 }
 
 /* metronome -------------------------------------------------------- */
@@ -568,6 +624,7 @@ function registerHit(d, speed, x, y, now){
   const norm = speed / minHitSpeed();
   const vel = Math.max(0.55, Math.min(1.15, 0.55 + norm*0.45));
   const played = playDrum(d.sound, vel);
+  if(looper.rec && actx) looper.events.push({ dt: actx.currentTime - looper.startT, sound: d.sound, vel: vel });
   d.flash = 1;
   ripples.push({ x:d.x, y:d.y, r:d.r*0.9, t:now, color:d.hi });
   const n = 10;
@@ -826,17 +883,28 @@ $('stopBtn').addEventListener('click', ()=>{
   if(camStream){ camStream.getTracks().forEach(t=>t.stop()); camStream = null; }
   camReady = false;
   setMetro(false);
+  stopLoop();
   $('hud').classList.add('hidden');
   $('hint').classList.add('hidden');
   $('startScreen').classList.remove('hidden');
   $('startBtn').textContent = 'המשך לתופף';
 });
 $('clickBtn').addEventListener('click', ()=>{ initAudio(); resumeAudio(); setMetro(!metro.on); });
+$('recBtn').addEventListener('click', ()=>{
+  initAudio(); resumeAudio();
+  if(looper.rec) stopRec(); else startRec();
+});
+$('loopBtn').addEventListener('click', ()=>{
+  initAudio(); resumeAudio();
+  if(looper.playing) stopLoop(); else startLoop();
+});
+$('clearBtn').addEventListener('click', ()=>{ initAudio(); clearLoop(); });
 $('muteBtn').addEventListener('click', ()=>{
   muted = !muted;
   if(masterGain) masterGain.gain.value = muted ? 0 : 0.9;
   $('muteBtn').textContent = muted ? '🔇' : '🔊';
 });
+window.__ad = { looper, stats, get drums(){return drums;}, playDrum, registerHit };
 document.addEventListener('visibilitychange', ()=>{
   if(document.hidden){ if(actx) actx.suspend().catch(()=>{}); }
   else if(running){ resumeAudio(); }
